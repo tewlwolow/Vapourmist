@@ -33,7 +33,7 @@ float fov;
 float dustDensity = 1.0;
 
 // Particle size multiplier
-float dustSize = 3.0;
+float dustSize = 3.7;
 
 // Distance between particle cells
 float dustCellSize = 32.0;
