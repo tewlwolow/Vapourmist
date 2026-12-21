@@ -9,7 +9,7 @@ local shader = require("tew.Vapourmist.components.shader")
 -- Constants
 local SHADER_NAME = "tew_dust"
 local FOG_ID = "tew_interior"
-local MIN_STAT_COUNT = 5
+local MIN_STAT_COUNT = 10
 local HEIGHTS = { -900, -850, -800, -750 }
 local MAX_DISTANCE = 8192 * 3
 local BASE_DEPTH = 8192 / 25
