@@ -241,9 +241,11 @@ local function getOutputValues()
 		b = currentFogColor.b,
 	}
 
+	local wind = WtC.windVelocityCurrWeather:normalized():copy()
+
 	return {
 		colours = weatherColour,
-		angle = WtC.windVelocityCurrWeather:normalized():copy().y * math.pi * 0.5,
+		angle = math.atan2(wind.y, wind.x),
 		speed = math.max(WtC.currentWeather.cloudsSpeed * 5 * config.speedCoefficient, MIN_SPEED),
 	}
 end
