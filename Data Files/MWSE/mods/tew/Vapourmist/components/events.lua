@@ -77,7 +77,6 @@ local services = {
 		end,
 	},
 
-	-- TODO: Redo - decouple, combine vtastek's underwater dust with fogbox; interior NIF out
 	interior = {
 		init = function()
 			local interior = require("tew.Vapourmist.services.interior")
