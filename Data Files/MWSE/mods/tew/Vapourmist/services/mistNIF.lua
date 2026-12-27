@@ -26,14 +26,15 @@ local TIMER_DURATION = 0.3
 
 local CELL_SIZE = 8192
 
-local MIN_LIFESPAN = 15
-local MAX_LIFESPAN = 30
+-- Identical for all three systems, so no texture outnumbers the others.
+local PARTICLE_LIFESPAN = 22
+local LIFESPAN_VARIANCE = 4
+local BIRTHRATE = 1.5 -- per system, multiplied by draw distance
+local PARTICLE_SIZE = 900
+local EMITTER_DEPTH = 350
 
-local MIN_DEPTH = 200
-local MAX_DEPTH = 500
-
-local MIN_BIRTHRATE = 1.2
-local MAX_BIRTHRATE = 1.8
+local PARTICLE_AMOUNT = 1.0 -- overall particle amount
+local HORIZONTAL_SPREAD = 1.0 -- raise to cover more ground (thins the mist)
 
 local CUTOFF_COEFF = 4
 
@@ -42,7 +43,6 @@ local SUN_STRENGTH = 0.2
 local LOW_SUN_BOOST = 1.4
 
 local HEIGHTS = { 1156, 1200, 1260, 1300 }
-local SIZES = { 580, 650, 700, 800, 1100, 1200 }
 
 local wetWeathers = {
 	["Rain"] = true,
@@ -132,7 +132,10 @@ local function isPlayerClouded()
 				local mp = tes3.mobilePlayer
 				local playerPos = mp.position:copy()
 				local drawDistance = mge.distantLandRenderConfig.drawDistance
-				return playerPos:distance(mistMesh.translation:copy()) < (getCutoffDistance(drawDistance))
+				-- Horizontal distance only: height must not count.
+				local dx = playerPos.x - mistMesh.translation.x
+				local dy = playerPos.y - mistMesh.translation.y
+				return math.sqrt(dx * dx + dy * dy) < getCutoffDistance(drawDistance)
 			end
 		end
 	end
@@ -191,7 +194,7 @@ local function appCull(node)
 		switchAppCull(node, true)
 		appCullTimer = timer.start {
 			type = timer.simulate,
-			duration = MAX_LIFESPAN,
+			duration = PARTICLE_LIFESPAN + LIFESPAN_VARIANCE,
 			iterations = 1,
 			persistent = false,
 			callback = function() detachAppCulled(true) end,
@@ -242,7 +245,7 @@ local function getOutputValues()
 end
 
 
-local function reColourAll(mistColour)
+local function reColourAll(mistColour, angle)
 	local vfxRoot = tes3.worldController.vfxManager.worldVFXRoot
 	for _, node in pairs(vfxRoot.children) do
 		if node and node.name == NAME_MAIN then
@@ -250,6 +253,7 @@ local function reColourAll(mistColour)
 				local particleSystem = node:getObjectByName(name)
 
 				local controller = particleSystem.controller
+				controller.planarAngle = angle
 				local colorModifier = controller.particleModifiers
 
 				for _, key in pairs(colorModifier.colorData.keys) do
@@ -279,7 +283,11 @@ local function reColour()
 	local output = getOutputValues()
 	local mistColour = output.colours
 
-	reColourAll(mistColour)
+	-- Drift with the wind, like the clouds.
+	local wind = WtC.windVelocityCurrWeather:normalized()
+	local angle = math.atan2(wind.y, wind.x) % (2 * math.pi)
+
+	reColourAll(mistColour, angle)
 end
 
 
@@ -290,22 +298,26 @@ local function deployEmitter(particleSystem)
 
 	local controller = particleSystem.controller
 
-	local birthRate = math.random(MIN_BIRTHRATE, MAX_BIRTHRATE) * drawDistance
-	controller.birthRate = birthRate
+	controller.birthRate = BIRTHRATE * drawDistance * PARTICLE_AMOUNT
 	controller.useBirthRate = true
 
-	local lifespan = math.random(MIN_LIFESPAN, MAX_LIFESPAN)
-	controller.lifespan = lifespan
-	controller.emitStopTime = lifespan * lifespan
+	controller.lifespan = PARTICLE_LIFESPAN
+	controller.lifespanVariance = LIFESPAN_VARIANCE
+	controller.initialSize = PARTICLE_SIZE
+
+	-- Never stop emitting while the mist set exists.
+	controller.emitStopTime = 1000000000
 
 	local effectSize = getParticleSystemSize(drawDistance)
 
-	controller.emitterWidth = effectSize
-	controller.emitterHeight = effectSize
-	controller.emitterDepth = math.random(MIN_DEPTH, MAX_DEPTH)
+	controller.emitterWidth = effectSize * HORIZONTAL_SPREAD
+	controller.emitterHeight = effectSize * HORIZONTAL_SPREAD
+	controller.emitterDepth = EMITTER_DEPTH
 
-	local initialSize = SIZES[math.random(#SIZES)]
-	controller.initialSize = initialSize
+	-- Travel level with the ground (0 would be straight up).
+	controller.declinationAngle = math.pi / 2
+	controller.declinationAngleVariation = 0
+	controller.planarAngleVariation = 0
 
 	particleSystem:update()
 	particleSystem:updateProperties()
@@ -333,18 +345,9 @@ local function addMist()
 	mistMesh:clearTransforms()
 	mistMesh.translation = mistPosition
 
-	vfxRoot:attachChild(mistMesh)
-
-	local mistNode
-	for _, node in pairs(vfxRoot.children) do
-		if node and node.name == NAME_MAIN then
-			mistNode = node
-		end
-	end
-	if not mistNode then return end
-
+	-- Set up this new copy directly: older, fading copies may also be attached.
 	for _, name in ipairs(NAME_PARTICLE_SYSTEMS) do
-		local particleSystem = mistNode:getObjectByName(name)
+		local particleSystem = mistMesh:getObjectByName(name)
 		if particleSystem then
 			deployEmitter(particleSystem)
 		end
@@ -354,6 +357,8 @@ local function addMist()
 	mistMesh:update()
 	mistMesh:updateProperties()
 	mistMesh:updateEffects()
+	vfxRoot:attachChild(mistMesh)
+	reColour()
 	debugLog("Mist added.")
 end
 
@@ -418,7 +423,8 @@ function mistNIF.conditionCheck()
 	if isAvailable(toWeather, gameHour) then
 		if not isPlayerClouded() then
 			debugLog("Player not clouded and conditions eligible. Adding mist.")
-			mistNIF.detachAll()
+			-- Let the old mist fade out while the new mist builds up.
+			appCullAll()
 			addMist()
 		end
 	else
