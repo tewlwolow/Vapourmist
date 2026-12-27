@@ -33,10 +33,15 @@ local BIRTHRATE = 1.5 -- per system, multiplied by draw distance
 local PARTICLE_SIZE = 900
 local EMITTER_DEPTH = 350
 
-local PARTICLE_AMOUNT = 1.0 -- overall particle amount
+local PARTICLE_AMOUNT = 1.0   -- overall particle amount
 local HORIZONTAL_SPREAD = 1.0 -- raise to cover more ground (thins the mist)
 
 local CUTOFF_COEFF = 4
+
+-- 1.0 = exactly the fog/sun blend; above 1.0 is lighter, below is darker.
+local MIST_BRIGHTNESS = 1.06
+
+local BLACK = { r = 0, g = 0, b = 0 }
 
 -- Share of sun colour mixed into the mist colour
 local SUN_STRENGTH = 0.2
@@ -257,16 +262,20 @@ local function reColourAll(mistColour, angle)
 				local colorModifier = controller.particleModifiers
 
 				for _, key in pairs(colorModifier.colorData.keys) do
-					key.color.r = mistColour.r
-					key.color.g = mistColour.g
-					key.color.b = mistColour.b
+					key.color.r = 0
+					key.color.g = 0
+					key.color.b = 0
 				end
 
 				local materialProperty = particleSystem.materialProperty
-				materialProperty.emissive = mistColour
-				materialProperty.specular = mistColour
-				materialProperty.diffuse = mistColour
-				materialProperty.ambient = mistColour
+				materialProperty.emissive = {
+					r = math.min(mistColour.r * MIST_BRIGHTNESS, 1),
+					g = math.min(mistColour.g * MIST_BRIGHTNESS, 1),
+					b = math.min(mistColour.b * MIST_BRIGHTNESS, 1),
+				}
+				materialProperty.specular = BLACK
+				materialProperty.diffuse = BLACK
+				materialProperty.ambient = BLACK
 
 				particleSystem:update()
 				particleSystem:updateProperties()

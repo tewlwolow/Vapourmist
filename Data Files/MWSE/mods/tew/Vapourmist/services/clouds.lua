@@ -36,13 +36,18 @@ local PARTICLE_AMOUNT = 0.6
 local MIN_SPEED = 15
 local CUTOFF_COEFF = 4
 
+-- 1.0 = exactly the fog/sun blend; above 1.0 is lighter, below is darker.
+local CLOUD_BRIGHTNESS = 1.1
+
+local BLACK = { r = 0, g = 0, b = 0 }
+
 -- How far the clouds spread horizontally, the same for every emitter.
 -- 1.0 = base size; raise if you can see the edge of the cloud cover.
 local HORIZONTAL_SPREAD = 1.5
 
 -- Share of sun colour mixed into the fog colour
-local SUN_STRENGTH = 0.45
-local LOW_SUN_BOOST = 1.8
+local SUN_STRENGTH = 0.3
+local LOW_SUN_BOOST = 1.4
 
 local HEIGHTS = { 5600, 5900, 6300, 6200, 6800, 7100, 7500, 7900, 8200, 8500, 9200, 9800 }
 
@@ -262,19 +267,23 @@ local function reColourAll(cloudColour, speed, angle)
 
 					if colorModifier and colorModifier.colorData then
 						for _, key in pairs(colorModifier.colorData.keys) do
-							key.color.r = cloudColour.r
-							key.color.g = cloudColour.g
-							key.color.b = cloudColour.b
+							key.color.r = 0
+							key.color.g = 0
+							key.color.b = 0
 						end
 					end
 
 					local materialProperty = particleSystem.materialProperty
 
 					if materialProperty then
-						materialProperty.emissive = cloudColour
-						materialProperty.specular = cloudColour
-						materialProperty.diffuse = cloudColour
-						materialProperty.ambient = cloudColour
+						materialProperty.emissive = {
+							r = math.min(cloudColour.r * CLOUD_BRIGHTNESS, 1),
+							g = math.min(cloudColour.g * CLOUD_BRIGHTNESS, 1),
+							b = math.min(cloudColour.b * CLOUD_BRIGHTNESS, 1),
+						}
+						materialProperty.specular = BLACK
+						materialProperty.diffuse = BLACK
+						materialProperty.ambient = BLACK
 					end
 
 					particleSystem:update()
