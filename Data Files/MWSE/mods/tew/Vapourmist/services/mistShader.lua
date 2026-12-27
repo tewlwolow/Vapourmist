@@ -5,6 +5,7 @@ local shader = require("tew.Vapourmist.components.shader")
 local util = require("tew.Vapourmist.components.util")
 local debugLog = util.debugLog
 local config = require("tew.Vapourmist.config")
+local sunColour = require("tew.Vapourmist.components.sunColour")
 
 -- Constants
 local SHADER_NAME = "tew_fogbox"
@@ -16,6 +17,10 @@ local BASE_DEPTH = CELL_SIZE / 8
 local TIMER_DURATION = 0.3
 
 local FADE_SECONDS = 10 -- Fade duration in seconds
+
+-- Share of sun colour mixed into the mist colour
+local SUN_STRENGTH = 0.15
+local LOW_SUN_BOOST = 1.4
 
 local WtC = tes3.worldController.weatherController
 local WorldC = tes3.worldController
@@ -156,6 +161,8 @@ local function getOutputValues()
             currentSkyColor.b
         ),
     }
+
+    weatherColour = sunColour.apply(weatherColour, SUN_STRENGTH, LOW_SUN_BOOST)
 
     return tes3vector3.new(
         getModifiedColour(weatherColour.r),

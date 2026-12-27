@@ -11,6 +11,9 @@ local util = require("tew.Vapourmist.components.util")
 ---@fun
 local debugLog = util.debugLog
 
+---@module 'tew.Vapourmist.components.sunColour'
+local sunColour = require("tew.Vapourmist.components.sunColour")
+
 ---@module 'tew.Vapourmist.config'
 local config = require("tew.Vapourmist.config")
 
@@ -33,6 +36,10 @@ local MIN_BIRTHRATE = 1.2
 local MAX_BIRTHRATE = 1.8
 
 local CUTOFF_COEFF = 4
+
+-- Share of sun colour mixed into the mist colour
+local SUN_STRENGTH = 0.2
+local LOW_SUN_BOOST = 1.4
 
 local HEIGHTS = { 1156, 1200, 1260, 1300 }
 local SIZES = { 580, 650, 700, 800, 1100, 1200 }
@@ -224,6 +231,7 @@ local function getOutputValues()
 		g = getMistColourMix(currentFogColor.g, currentSkyColor.g),
 		b = getMistColourMix(currentFogColor.b, currentSkyColor.b),
 	}
+	weatherColour = sunColour.apply(weatherColour, SUN_STRENGTH, LOW_SUN_BOOST)
 	return {
 		colours = {
 			r = getModifiedColour(weatherColour.r),

@@ -9,6 +9,9 @@ local clouds = {}
 local util = require("tew.Vapourmist.components.util")
 local debugLog = util.debugLog
 
+---@module 'tew.Vapourmist.components.sunColour'
+local sunColour = require("tew.Vapourmist.components.sunColour")
+
 ---@module 'tew.Vapourmist.config'
 local config = require("tew.Vapourmist.config")
 
@@ -28,6 +31,10 @@ local MAX_BIRTHRATE = 1.5
 
 local MIN_SPEED = 15
 local CUTOFF_COEFF = 4
+
+-- Share of sun colour mixed into the fog colour
+local SUN_STRENGTH = 0.3
+local LOW_SUN_BOOST = 1.4
 
 local HEIGHTS = { 5600, 5900, 6300, 6200, 6800, 7100, 7500, 7900, 8200, 8500, 9200, 9800 }
 
@@ -235,11 +242,7 @@ end
 local function getOutputValues()
 	local currentFogColor = WtC.currentFogColor:copy()
 
-	local weatherColour = {
-		r = currentFogColor.r,
-		g = currentFogColor.g,
-		b = currentFogColor.b,
-	}
+	local weatherColour = sunColour.apply(currentFogColor, SUN_STRENGTH, LOW_SUN_BOOST)
 
 	local wind = WtC.windVelocityCurrWeather:normalized():copy()
 
