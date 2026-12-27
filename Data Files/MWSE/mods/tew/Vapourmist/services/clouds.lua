@@ -23,48 +23,30 @@ local conditionTimer, delayTimer, appCullTimer
 local TIMER_DURATION = 0.25
 local CELL_SIZE = 8192
 
-local MIN_LIFESPAN = 12
-local MAX_LIFESPAN = 28
+-- Identical for all four systems, so no texture outnumbers the others.
+local PARTICLE_LIFESPAN = 20
+local LIFESPAN_VARIANCE = 4
+local BIRTHRATE = 1.0      -- per system, multiplied by draw distance
+local PARTICLE_SIZE = 2700
+local EMITTER_DEPTH = 1200 -- vertical scatter; keeps all clouds at roughly one height
 
-local MIN_BIRTHRATE = 0.5
-local MAX_BIRTHRATE = 1.5
+-- Overall particle amount for every emitter.
+local PARTICLE_AMOUNT = 0.6
 
 local MIN_SPEED = 15
 local CUTOFF_COEFF = 4
 
+-- How far the clouds spread horizontally, the same for every emitter.
+-- 1.0 = base size; raise if you can see the edge of the cloud cover.
+local HORIZONTAL_SPREAD = 1.5
+
 -- Share of sun colour mixed into the fog colour
-local SUN_STRENGTH = 0.3
-local LOW_SUN_BOOST = 1.4
+local SUN_STRENGTH = 0.45
+local LOW_SUN_BOOST = 1.8
 
 local HEIGHTS = { 5600, 5900, 6300, 6200, 6800, 7100, 7500, 7900, 8200, 8500, 9200, 9800 }
 
-local CLOUD_BASE_HEIGHT_OFFSET = 2000
-
--- Three emitter profiles: shallow, middle, deep.
--- Height is a multiplier of the overall particle-system size.
--- Depth is the emitter's depth in game units.
-local EMITTER_PROFILES = {
-	shallow = {
-		height = 2.0,
-		depth = 1500,
-	},
-	middle = {
-		height = 5.0,
-		depth = 2750,
-	},
-	deep = {
-		height = 7.0,
-		depth = 4000,
-	},
-}
-
--- Assign the four particle systems to the three profiles.
-local PARTICLE_SYSTEM_PROFILES = {
-	tew_Clouds_ParticleSystem_1 = "shallow",
-	tew_Clouds_ParticleSystem_2 = "middle",
-	tew_Clouds_ParticleSystem_3 = "deep",
-	tew_Clouds_ParticleSystem_4 = "middle",
-}
+local CLOUD_BASE_HEIGHT_OFFSET = 0
 
 ---@type niNode
 local MESH = tes3.loadMesh("tew\\Vapourmist\\vapourcloud.nif")
@@ -77,6 +59,11 @@ local NAME_PARTICLE_SYSTEMS = {
 	"tew_Clouds_ParticleSystem_2",
 	"tew_Clouds_ParticleSystem_3",
 	"tew_Clouds_ParticleSystem_4",
+}
+
+-- One entry per height level; all four systems currently share one.
+local CLOUD_LAYERS = {
+	{ heightOffset = 0, systems = NAME_PARTICLE_SYSTEMS },
 }
 
 -->>>---------------------------------------------------------------------------------------------<<<--
@@ -141,7 +128,11 @@ local function isPlayerClouded()
 				local playerPos = tes3.mobilePlayer.position:copy()
 				local drawDistance = mge.distantLandRenderConfig.drawDistance
 
-				return playerPos:distance(node.translation:copy())
+				-- Horizontal distance only: layer height must not count.
+				local dx = playerPos.x - node.translation.x
+				local dy = playerPos.y - node.translation.y
+
+				return math.sqrt(dx * dx + dy * dy)
 					< getCutoffDistance(drawDistance)
 			end
 		end
@@ -210,7 +201,7 @@ local function appCull(node)
 
 		appCullTimer = timer.start {
 			type = timer.simulate,
-			duration = MAX_LIFESPAN,
+			duration = PARTICLE_LIFESPAN + LIFESPAN_VARIANCE,
 			iterations = 1,
 			persistent = false,
 			callback = function()
@@ -248,7 +239,7 @@ local function getOutputValues()
 
 	return {
 		colours = weatherColour,
-		angle = math.atan2(wind.y, wind.x),
+		angle = math.atan2(wind.y, wind.x) % (2 * math.pi),
 		speed = math.max(WtC.currentWeather.cloudsSpeed * 5 * config.speedCoefficient, MIN_SPEED),
 	}
 end
@@ -312,29 +303,29 @@ local function deployEmitter(particleSystem, name, drawDistance)
 		return
 	end
 
-	local profileName = PARTICLE_SYSTEM_PROFILES[name]
-	local profile = EMITTER_PROFILES[profileName]
-
-	if not profile then
-		debugLog("No emitter profile found for particle system: " .. name)
-		return
-	end
-
-	controller.birthRate = math.random(MIN_BIRTHRATE, MAX_BIRTHRATE) * drawDistance
+	controller.birthRate = BIRTHRATE * drawDistance * PARTICLE_AMOUNT
 	controller.useBirthRate = true
 
-	local lifespan = math.random(MIN_LIFESPAN, MAX_LIFESPAN)
-	controller.lifespan = lifespan
-	controller.emitStopTime = lifespan * lifespan
+	controller.lifespan = PARTICLE_LIFESPAN
+	controller.lifespanVariance = LIFESPAN_VARIANCE
+	controller.initialSize = PARTICLE_SIZE
+
+	-- Never stop emitting while the cloud set exists.
+	controller.emitStopTime = 1000000000
 
 	local effectSize = getParticleSystemSize(drawDistance)
 
-	controller.emitterWidth = effectSize
-	controller.emitterHeight = effectSize * profile.height
-	controller.emitterDepth = profile.depth
+	-- Width and height are the two horizontal sides: keep them equal.
+	controller.emitterWidth = effectSize * HORIZONTAL_SPREAD
+	controller.emitterHeight = effectSize * HORIZONTAL_SPREAD
+	controller.emitterDepth = EMITTER_DEPTH
+
+	-- Travel horizontally (0 = straight up, pi/2 = level with the ground).
+	controller.declinationAngle = math.pi / 2
+	controller.declinationAngleVariation = 0
+	controller.planarAngleVariation = 0
 
 	debugLog("Emitter: " .. name)
-	debugLog("Profile: " .. profileName)
 	debugLog("Emitter width: " .. controller.emitterWidth)
 	debugLog("Emitter height: " .. controller.emitterHeight)
 	debugLog("Emitter depth: " .. controller.emitterDepth)
@@ -342,6 +333,44 @@ local function deployEmitter(particleSystem, name, drawDistance)
 	particleSystem:update()
 	particleSystem:updateProperties()
 	particleSystem:updateEffects()
+end
+
+---@param position tes3vector3
+local function addLayer(layer, position, drawDistance)
+	local vfxRoot = tes3.worldController.vfxManager.worldVFXRoot
+	if not vfxRoot then return end
+
+	local wanted = {}
+	for _, name in ipairs(layer.systems) do
+		wanted[name] = true
+	end
+
+	---@type niNode
+	local cloudMesh = MESH:clone()
+
+	cloudMesh:clearTransforms()
+	cloudMesh.translation = position
+
+	local cloudNode = cloudMesh:getObjectByName(NAME_MAIN) or cloudMesh
+
+	for _, name in ipairs(NAME_PARTICLE_SYSTEMS) do
+		local particleSystem = cloudNode:getObjectByName(name)
+
+		if not particleSystem then
+			debugLog("Particle system not found: " .. name)
+		elseif wanted[name] then
+			deployEmitter(particleSystem, name, drawDistance)
+		else
+			particleSystem.parent:detachChild(particleSystem)
+		end
+	end
+
+	cloudMesh.appCulled = false
+	cloudMesh:update()
+	cloudMesh:updateProperties()
+	cloudMesh:updateEffects()
+
+	vfxRoot:attachChild(cloudMesh)
 end
 
 local function addClouds()
@@ -356,39 +385,20 @@ local function addClouds()
 	local playerPos = mp.position:copy()
 	local drawDistance = mge.distantLandRenderConfig.drawDistance
 
-	local cloudPosition = tes3vector3.new(
-		playerPos.x,
-		playerPos.y,
-		getCloudPosition(cell) + CLOUD_BASE_HEIGHT_OFFSET
-	)
+	-- Picked once, so the gap between layers stays the same.
+	local baseHeight = getCloudPosition(cell) + CLOUD_BASE_HEIGHT_OFFSET
 
-	---@type niNode
-	local cloudMesh = MESH:clone()
-
-	cloudMesh:clearTransforms()
-	cloudMesh.translation = cloudPosition
-
-	local cloudNode = cloudMesh:getObjectByName(NAME_MAIN) or cloudMesh
-
-	for _, name in ipairs(NAME_PARTICLE_SYSTEMS) do
-		local particleSystem = cloudNode:getObjectByName(name)
-
-		if particleSystem then
-			deployEmitter(particleSystem, name, drawDistance)
-		else
-			debugLog("Particle system not found: " .. name)
-		end
+	for _, layer in ipairs(CLOUD_LAYERS) do
+		local position = tes3vector3.new(
+			playerPos.x,
+			playerPos.y,
+			baseHeight + layer.heightOffset
+		)
+		addLayer(layer, position, drawDistance)
 	end
 
-	cloudMesh.appCulled = false
-	cloudMesh:update()
-	cloudMesh:updateProperties()
-	cloudMesh:updateEffects()
-
-	local vfxRoot = tes3.worldController.vfxManager.worldVFXRoot
-	if not vfxRoot then return end
-
-	vfxRoot:attachChild(cloudMesh)
+	-- Apply wind direction and colour straight away.
+	reColour()
 
 	debugLog("Clouds added.")
 end
@@ -453,7 +463,8 @@ function clouds.conditionCheck()
 	if isAvailable(toWeather) then
 		if not isPlayerClouded() then
 			debugLog("Player not clouded and conditions eligible. Adding clouds.")
-			clouds.detachAll()
+			-- Let the old clouds fade out while the new ones build up.
+			appCullAll()
 			addClouds()
 		end
 	else
