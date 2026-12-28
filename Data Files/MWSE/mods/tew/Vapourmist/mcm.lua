@@ -30,6 +30,10 @@ mainPage:createYesNoButton {
     restartRequired = true,
 }
 mainPage:createYesNoButton {
+    label = "Enable fix for meshes with alpha (black boxes)?",
+    variable = registerVariable("alphaFix"),
+}
+mainPage:createYesNoButton {
     label = "Enable NIF clouds?",
     variable = registerVariable("clouds"),
 }

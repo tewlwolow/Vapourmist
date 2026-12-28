@@ -89,6 +89,17 @@ local services = {
 			interior.removeAllFog()
 		end,
 	},
+
+	alphaFix = {
+		init = function()
+			local alphaFix = require("tew.Vapourmist.services.alphaFix")
+			event.register(tes3.event.referenceSceneNodeCreated, alphaFix.onSceneNodeCreated)
+		end,
+		stop = function()
+			local alphaFix = require("tew.Vapourmist.services.alphaFix")
+			event.unregister(tes3.event.referenceSceneNodeCreated, alphaFix.onSceneNodeCreated)
+		end,
+	},
 }
 
 for serviceName, service in pairs(services) do

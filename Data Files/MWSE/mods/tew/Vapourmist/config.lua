@@ -8,6 +8,7 @@ return mwse.loadConfig(
         mistShader = true,
         mistNIF = true,
         interior = true,
+        alphaFix = true,
         cloudyWeathers = {
             ["Cloudy"] = true,
             ["Rain"] = true,
