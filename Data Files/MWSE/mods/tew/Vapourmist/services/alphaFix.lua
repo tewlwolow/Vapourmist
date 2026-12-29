@@ -9,7 +9,8 @@ local alphaFix  = {}
 -- Higher cuts more of the faint pixels.
 local WHITELIST = {
     ["furn_web"] = 100,
-    ["glowbug"]  = 30,
+    ["glowbug"]  = 50,
+    ["flies"]    = 50,
 }
 
 local BLEND     = 0x0001
