@@ -247,6 +247,11 @@ local function updateMist(e)
         return
     end
 
+    -- Nothing deployed: don't switch the shader back on.
+    if not mistDeployed then
+        return
+    end
+
     -- Smooth fade update
     if isFading then
         fadeElapsed = fadeElapsed + e.delta
@@ -464,7 +469,7 @@ function mistShader.conditionCheck(options)
 
     if
         isAvailable(toWeather, gameHour)
-        or postRainMist
+        or (postRainMist and not config.blockedMist[toWeather.name])
     then
         debugLog("Deploying mist...")
 
@@ -489,19 +494,25 @@ function mistShader.onWeatherChanged(e)
     then
         debugLog("Adding post-rain mist.")
 
+        util.removeTimers({ deployRainMistTimer, removeRainMistTimer })
+
         deployRainMistTimer = timer.start {
             type = timer.game,
             iterations = 1,
             duration = 0.06,
+            persist = false,
 
             callback = function()
                 postRainMist = true
 
-                mistDensity = 0
-
-                updateMist({ delta = 0 })
-
                 mistShader.conditionCheck()
+
+                -- Restart the fade from zero, even if the target is unchanged.
+                if mistDeployed then
+                    mistDensity = 0
+                    isFading = false
+                    startFade(fadeTarget, radiusFadeTarget / BASE_DEPTH)
+                end
             end,
         }
 
@@ -509,6 +520,7 @@ function mistShader.onWeatherChanged(e)
             type = timer.game,
             iterations = 1,
             duration = 0.6,
+            persist = false,
 
             callback = function()
                 postRainMist = false
@@ -584,6 +596,10 @@ function mistShader.onLoaded()
 
         recolourRegistered = true
     end
+
+    -- Don't carry state over from a previously loaded save.
+    mistShader.removeMistImmediate()
+    toWeather, postRainMist = nil, false
 
     conditionTimer = timer.start {
         duration = TIMER_DURATION,

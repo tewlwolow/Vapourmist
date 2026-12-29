@@ -9,7 +9,6 @@ local services = {
 	clouds = {
 		init = function()
 			local clouds = require("tew.Vapourmist.services.clouds")
-			event.register("VAPOURMIST:enteredInterior", clouds.detachAll)
 			event.register(tes3.event.loaded, clouds.onLoaded)
 			event.register(tes3.event.cellChanged, clouds.conditionCheck)
 			event.register(tes3.event.weatherChangedImmediate, clouds.onWeatherChanged)
@@ -20,7 +19,6 @@ local services = {
 		end,
 		stop = function()
 			local clouds = require("tew.Vapourmist.services.clouds")
-			event.unregister("VAPOURMIST:enteredInterior", clouds.detachAll)
 			event.unregister(tes3.event.loaded, clouds.onLoaded)
 			event.unregister(tes3.event.cellChanged, clouds.conditionCheck)
 			event.unregister(tes3.event.weatherChangedImmediate, clouds.onWeatherChanged)
@@ -33,7 +31,6 @@ local services = {
 	mistShader = {
 		init = function()
 			local mistShader = require("tew.Vapourmist.services.mistShader")
-			event.register("VAPOURMIST:enteredInterior", mistShader.removeMist)
 			event.register(tes3.event.loaded, mistShader.onLoaded)
 			event.register(tes3.event.cellChanged, mistShader.conditionCheck, { priority = -500 })
 			event.register(tes3.event.weatherChangedImmediate, mistShader.onWeatherChangedImmediate)
@@ -43,7 +40,6 @@ local services = {
 		end,
 		stop = function()
 			local mistShader = require("tew.Vapourmist.services.mistShader")
-			event.unregister("VAPOURMIST:enteredInterior", mistShader.removeMist)
 			event.unregister(tes3.event.loaded, mistShader.onLoaded)
 			event.unregister(tes3.event.cellChanged, mistShader.conditionCheck, { priority = -500 })
 			event.unregister(tes3.event.weatherChangedImmediate, mistShader.onWeatherChangedImmediate)
@@ -55,7 +51,6 @@ local services = {
 	mistNIF = {
 		init = function()
 			local mistNIF = require("tew.Vapourmist.services.mistNIF")
-			event.register("VAPOURMIST:enteredInterior", mistNIF.detachAll)
 			event.register(tes3.event.loaded, mistNIF.onLoaded)
 			event.register(tes3.event.cellChanged, mistNIF.conditionCheck)
 			event.register(tes3.event.weatherChangedImmediate, mistNIF.conditionCheck)
@@ -66,7 +61,6 @@ local services = {
 		end,
 		stop = function()
 			local mistNIF = require("tew.Vapourmist.services.mistNIF")
-			event.unregister("VAPOURMIST:enteredInterior", mistNIF.detachAll)
 			event.unregister(tes3.event.loaded, mistNIF.onLoaded)
 			event.unregister(tes3.event.cellChanged, mistNIF.conditionCheck)
 			event.unregister(tes3.event.weatherChangedImmediate, mistNIF.conditionCheck)

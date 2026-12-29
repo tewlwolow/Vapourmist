@@ -13,10 +13,9 @@ local function getShader(shaderName)
     return mge.shaders.load({ name = shaderName })
 end
 
----@param shaderName string
+---@param shader mgeShaderHandle|nil
 ---@param params fogParams
-local function applyShaderParams(shaderName, params)
-    local shader = getShader(shaderName)
+local function applyShaderParams(shader, params)
     if shader then
         shader.fogCenter = { params.center.x, params.center.y, params.center.z }
         shader.fogRadius = { params.radius.x, params.radius.y, params.radius.z }
@@ -42,10 +41,10 @@ end
 ---@param id string
 ---@param params fogParams
 function this.createOrUpdateFog(shaderName, id, params)
-    applyShaderParams(shaderName, params)
+    local shader = getShader(shaderName)
+    applyShaderParams(shader, params)
     activeFogVolumeOwner[shaderName] = id
 
-    local shader = getShader(shaderName)
     if shader then
         shader.enabled = true
     end
@@ -58,7 +57,8 @@ function this.deleteFog(shaderName, id)
     -- caller's delete stomping on another's active fog.
     if activeFogVolumeOwner[shaderName] ~= id then return end
 
-    applyShaderParams(shaderName, {
+    local shader = getShader(shaderName)
+    applyShaderParams(shader, {
         color = tes3vector3.new(),
         center = tes3vector3.new(),
         radius = tes3vector3.new(),
@@ -67,7 +67,6 @@ function this.deleteFog(shaderName, id)
 
     activeFogVolumeOwner[shaderName] = nil
 
-    local shader = getShader(shaderName)
     if shader then
         shader.enabled = false
     end

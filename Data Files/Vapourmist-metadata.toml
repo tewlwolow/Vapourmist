@@ -14,7 +14,8 @@ wait-until-initialize = false
 assets = [
 	"Meshes\\tew\\Vapourmist",
 	"Textures\\tew\\Vapourmist",
-	"Shaders\\XEShaders\\tew_fogbox.fx"
+	"Shaders\\XEShaders\\tew_fogbox.fx",
+	"Shaders\\XEShaders\\tew_dust.fx"
 ]
 
 [dependencies.mwse]

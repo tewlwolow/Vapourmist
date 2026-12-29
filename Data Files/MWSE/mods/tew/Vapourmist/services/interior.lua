@@ -23,6 +23,7 @@ local BASE_COLOUR = {
 -- Structures
 
 local interiorStatics = {
+	-- Vanilla, Bloodmoon and OAAB
 	"in_bm_cave",
 	"in_moldcave",
 	"in_mudcave",
@@ -36,27 +37,48 @@ local interiorStatics = {
 	"ab_in_kwama",
 	"ab_in_lava",
 	"ab_in_mvcave",
-	"t_cyr_cavegc",
-	"t_cyr_cavech",
-	"t_cyr_caveww",
-	"t_glb_cave",
-	"t_mw_cave",
-	"t_sky_cave",
 	"bm_ic_",
 	"bm_ka",
 	"in_dae",
-	"t_dae_dngruin",
 	"in_dwrv_",
 	"in_dwe_",
-	"t_dwe_dngruin",
 	"in_stronghold",
 	"in_strong",
 	"in_strongruin",
-	"dngruin",
-	"t_de_dngrtrongh",
-	"t_imp_dngsewers",
 	"in_om_",
-	"dngdirenni",
+	-- Tamriel Data (checked against 26.09)
+	-- Caves
+	"t_cnq_cave",
+	"t_cyr_cave",
+	"t_glb_cave",
+	"t_ham_cave",
+	"t_hr_cave",
+	"t_mw_cave",
+	"t_pi_cave",
+	"t_sky_cave",
+	-- Ruins and strongholds
+	"t_ayl_dngruin",
+	"t_bre_dngruin",
+	"t_dae_dngruin",
+	"t_de_dngstrongh",
+	"t_dwe_dngrou",
+	"t_dwe_dngruin",
+	"t_fal_dngruin",
+	"t_glb_dngdreu",
+	"t_he_dngdirenni",
+	"t_imp_dngruin",
+	"t_mw_dngskyrend",
+	"t_ned_dngsky",
+	"t_rea_dngruin",
+	-- Mines
+	"t_com_setmine",
+	-- Barrows, crypts and sewers
+	"t_bre_dngcrypt",
+	"t_imp_dngcolbarrow",
+	"t_imp_dngcrypt",
+	"t_imp_dngsewers",
+	"t_nor_dngbarrow",
+	"t_rga_dngcrypt",
 }
 
 local interiorNames = {
@@ -66,10 +88,35 @@ local interiorNames = {
 	"cave",
 	"cavern",
 	"crypt",
+	"eggmine",
+	"%f[%a]mines?%f[%A]", -- whole word only, so not "Jasmine"
 	"tomb",
 }
 
+-- Buildings whose names would otherwise match, e.g. a mine office.
+-- Whole words only. The static count can still qualify these cells.
+local blockedNameWords = {
+	"barracks",
+	"house",
+	"hut",
+	"inn",
+	"office",
+	"quarters",
+	"shack",
+	"shop",
+	"tavern",
+}
+
 -- Functions
+
+local function isBuildingName(name)
+	for _, word in ipairs(blockedNameWords) do
+		if string.find(name, "%f[%a]" .. word .. "%f[%A]") then
+			return true
+		end
+	end
+	return false
+end
 
 local function isAvailable(cell)
 	if cell.name then
@@ -79,7 +126,8 @@ local function isAvailable(cell)
 	end
 
 	for _, namePattern in ipairs(interiorNames) do
-		if string.find(cell.name:lower(), namePattern) then
+		local name = cell.name:lower()
+		if string.find(name, namePattern) and not isBuildingName(name) then
 			debugLog("Found valid interior by name: " .. cell.name)
 			return true
 		end
@@ -96,6 +144,7 @@ local function isAvailable(cell)
 					debugLog("Found valid interior by static count")
 					return true
 				end
+				break -- count each static once
 			end
 		end
 	end
@@ -151,6 +200,7 @@ local function getAverageColour(cell)
 	local colour = { r = 0, g = 0, b = 0 }
 	local denom = 0
 
+	-- TODO: these are divided by 100; colour channels are 0-255, so check whether 255 is meant.
 	local ambient = {
 		r = math.lerp(cell.ambientColor.r > 0 and cell.ambientColor.r / 100 or BASE_COLOUR.r,
 			cell.fogColor.r > 0 and cell.fogColor.r / 100 or BASE_COLOUR.r, 0.5),

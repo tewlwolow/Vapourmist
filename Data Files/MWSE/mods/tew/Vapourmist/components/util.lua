@@ -46,13 +46,11 @@ function util.removeTimers(timers)
 		util.debugLog("No timers passed.")
 		return
 	end
-	for _, timer in ipairs(timers) do
-		if timer and timer.state ~= timer.expired then
-			timer:pause()
-			timer:cancel()
-			util.debugLog("Timer paused and cancelled.")
-		else
-			util.debugLog("Timer nil or expired.")
+	-- pairs, not ipairs: some handles may be nil.
+	for _, t in pairs(timers) do
+		if t and t.state ~= timer.expired then
+			t:cancel()
+			util.debugLog("Timer cancelled.")
 		end
 	end
 end

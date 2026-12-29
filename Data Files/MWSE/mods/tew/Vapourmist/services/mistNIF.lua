@@ -17,11 +17,13 @@ local sunColour = require("tew.Vapourmist.components.sunColour")
 ---@module 'tew.Vapourmist.config'
 local config = require("tew.Vapourmist.config")
 
-local conditionTimer, delayTimer, appCullTimer
+local conditionTimer, delayTimer, recolourTimer, postRainEndTimer
+local postRainMist = false
 
 -->>>---------------------------------------------------------------------------------------------<<<--
 -- Constants
 
+local RECOLOUR_INTERVAL = 0.1 -- real seconds
 local TIMER_DURATION = 0.3
 
 local CELL_SIZE = 8192
@@ -33,13 +35,13 @@ local BIRTHRATE = 1.5 -- per system, multiplied by draw distance
 local PARTICLE_SIZE = 900
 local EMITTER_DEPTH = 350
 
-local PARTICLE_AMOUNT = 1.0   -- overall particle amount
-local HORIZONTAL_SPREAD = 1.0 -- raise to cover more ground (thins the mist)
+local PARTICLE_AMOUNT = 0.9   -- overall particle amount
+local HORIZONTAL_SPREAD = 1.2 -- raise to cover more ground (thins the mist)
 
 local CUTOFF_COEFF = 4
 
 -- 1.0 = exactly the fog/sun blend; above 1.0 is lighter, below is darker.
-local MIST_BRIGHTNESS = 1.06
+local MIST_BRIGHTNESS = 0.96
 
 local BLACK = { r = 0, g = 0, b = 0 }
 
@@ -68,7 +70,7 @@ local NAME_PARTICLE_SYSTEMS = {
 -->>>---------------------------------------------------------------------------------------------<<<--
 -- Structures
 
-local toWeather, recolourRegistered
+local toWeather
 
 local WtC = tes3.worldController.weatherController
 local WorldC = tes3.worldController
@@ -103,18 +105,16 @@ local function isAvailable(weather, gameHour)
 	local cell = tes3.getPlayerCell()
 	if not cell then return end
 
-	return not config.blockedMist[weatherName] and
-		cell.isOrBehavesAsExterior and
-		((
-				(gameHour > WtC.sunriseHour - 1 and gameHour < WtC.sunriseHour + 1.5)
-				or
-				(gameHour >= WtC.sunsetHour - 0.4 and gameHour < WtC.sunsetHour + 2))
-			and not
-			wetWeathers[weatherName])
-		or
-		(
-			config.mistyWeathers[weatherName]
-		)
+	if config.blockedMist[weatherName] or not cell.isOrBehavesAsExterior then
+		return false
+	end
+
+	local dawnOrDusk = (gameHour > WtC.sunriseHour - 1 and gameHour < WtC.sunriseHour + 1.5)
+		or (gameHour >= WtC.sunsetHour - 0.4 and gameHour < WtC.sunsetHour + 2)
+
+	return postRainMist
+		or config.mistyWeathers[weatherName]
+		or (dawnOrDusk and not wetWeathers[weatherName])
 end
 
 local function getParticleSystemSize(drawDistance)
@@ -167,22 +167,6 @@ function mistNIF.detachAll()
 	debugLog("All mist detached.")
 end
 
-local function detachAppCulled(state)
-	local vfxRoot = tes3.worldController.vfxManager.worldVFXRoot
-	if not vfxRoot then return end
-	debugLog("Detaching mist with appCulled state: " .. tostring(state))
-	local vfxRoot = tes3.worldController.vfxManager.worldVFXRoot
-	for _, node in pairs(vfxRoot.children) do
-		if node and node.name == NAME_MAIN then
-			local emitter = node:getObjectByName(NAME_EMITTER)
-			if emitter.appCulled == state then
-				detach(node)
-			end
-		end
-	end
-	debugLog("Mist with appCulled state: " .. tostring(state) .. " detached.")
-end
-
 ---@param node niNode
 ---@param bool boolean
 local function switchAppCull(node, bool)
@@ -197,12 +181,15 @@ local function appCull(node)
 	local emitter = node:getObjectByName(NAME_EMITTER)
 	if not (emitter.appCulled) then
 		switchAppCull(node, true)
-		appCullTimer = timer.start {
+		timer.start {
 			type = timer.simulate,
 			duration = PARTICLE_LIFESPAN + LIFESPAN_VARIANCE,
 			iterations = 1,
-			persistent = false,
-			callback = function() detachAppCulled(true) end,
+			persist = false,
+			callback = function()
+				-- Only remove the set this timer was started for.
+				if node.parent then detach(node) end
+			end,
 		}
 		debugLog("Mist appculled.")
 	else
@@ -280,10 +267,10 @@ local function reColourAll(mistColour, angle)
 				particleSystem:update()
 				particleSystem:updateProperties()
 				particleSystem:updateEffects()
-				node:update()
-				node:updateProperties()
-				node:updateEffects()
 			end
+			node:update()
+			node:updateProperties()
+			node:updateEffects()
 		end
 	end
 end
@@ -408,13 +395,25 @@ function mistNIF.onWeatherChanged(e)
 	if wetWeathers[fromWeather.name] and config.blockedMist[toWeather.name] ~= true then
 		debugLog("Setting timer for post-rain mist.")
 		-- Slight offset so it makes sense --
+		util.removeTimers({ delayTimer, postRainEndTimer })
 		delayTimer = timer.start {
 			type = timer.game,
 			iterations = 1,
 			duration = 0.15,
+			persist = false,
 			callback = function()
 				debugLog("Deploying post-rain mist.")
+				postRainMist = true
 				mistNIF.conditionCheck()
+			end,
+		}
+		postRainEndTimer = timer.start {
+			type = timer.game,
+			iterations = 1,
+			duration = 0.6,
+			persist = false,
+			callback = function()
+				postRainMist = false
 			end,
 		}
 	end
@@ -423,7 +422,11 @@ end
 
 function mistNIF.conditionCheck()
 	local cell = tes3.getPlayerCell()
-	if not cell or cell and not cell.isOrBehavesAsExterior then return end
+	if not cell then return end
+	if not cell.isOrBehavesAsExterior then
+		mistNIF.detachAll()
+		return
+	end
 
 	local gameHour = WorldC.hour.value
 
@@ -458,10 +461,15 @@ end
 function mistNIF.onLoaded()
 	if not tes3.player then return end
 	debugLog("Game loaded.")
-	if not recolourRegistered then
-		event.register(tes3.event.simulate, reColour)
-		recolourRegistered = true
-	end
+	postRainMist = false
+	util.removeTimers({ recolourTimer })
+	recolourTimer = timer.start {
+		type = timer.simulate,
+		duration = RECOLOUR_INTERVAL,
+		iterations = -1,
+		persist = false,
+		callback = reColour,
+	}
 	startTimer()
 	mistNIF.detachAll()
 	mistNIF.conditionCheck()
@@ -469,13 +477,10 @@ end
 
 function mistNIF.cleanup()
 	mistNIF.detachAll()
-	util.removeTimers({ conditionTimer, appCullTimer, delayTimer })
-	if recolourRegistered then
-		event.unregister(tes3.event.simulate, reColour)
-		recolourRegistered = false
-	end
+	util.removeTimers({ conditionTimer, recolourTimer, delayTimer, postRainEndTimer })
+	postRainMist = false
 	toWeather = nil
-	conditionTimer, delayTimer, appCullTimer = nil, nil, nil
+	conditionTimer, delayTimer, recolourTimer, postRainEndTimer = nil, nil, nil, nil
 end
 
 return mistNIF

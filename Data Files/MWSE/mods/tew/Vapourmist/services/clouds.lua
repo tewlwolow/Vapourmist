@@ -15,11 +15,12 @@ local sunColour = require("tew.Vapourmist.components.sunColour")
 ---@module 'tew.Vapourmist.config'
 local config = require("tew.Vapourmist.config")
 
-local conditionTimer, delayTimer, appCullTimer
+local conditionTimer, delayTimer, recolourTimer
 
 -->>>---------------------------------------------------------------------------------------------<<<--
 -- Constants
 
+local RECOLOUR_INTERVAL = 0.1 -- real seconds
 local TIMER_DURATION = 0.25
 local CELL_SIZE = 8192
 
@@ -74,7 +75,7 @@ local CLOUD_LAYERS = {
 -->>>---------------------------------------------------------------------------------------------<<<--
 -- Structures
 
-local toWeather, recolourRegistered
+local toWeather
 
 local WtC = tes3.worldController.weatherController
 
@@ -167,25 +168,6 @@ function clouds.detachAll()
 	debugLog("All clouds detached.")
 end
 
-local function detachAppCulled(state)
-	local vfxRoot = tes3.worldController.vfxManager.worldVFXRoot
-	if not vfxRoot then return end
-
-	debugLog("Detaching clouds with appCulled state: " .. tostring(state))
-
-	for _, node in pairs(vfxRoot.children) do
-		if node and node.name == NAME_MAIN then
-			local emitter = node:getObjectByName(NAME_EMITTER)
-
-			if emitter and emitter.appCulled == state then
-				detach(node)
-			end
-		end
-	end
-
-	debugLog("Clouds with appCulled state: " .. tostring(state) .. " detached.")
-end
-
 ---@param node niNode
 ---@param bool boolean
 local function switchAppCull(node, bool)
@@ -204,13 +186,14 @@ local function appCull(node)
 	if not emitter.appCulled then
 		switchAppCull(node, true)
 
-		appCullTimer = timer.start {
+		timer.start {
 			type = timer.simulate,
 			duration = PARTICLE_LIFESPAN + LIFESPAN_VARIANCE,
 			iterations = 1,
-			persistent = false,
+			persist = false,
 			callback = function()
-				detachAppCulled(true)
+				-- Only remove the set this timer was started for.
+				if node.parent then detach(node) end
 			end,
 		}
 
@@ -289,11 +272,11 @@ local function reColourAll(cloudColour, speed, angle)
 					particleSystem:update()
 					particleSystem:updateProperties()
 					particleSystem:updateEffects()
-					node:update()
-					node:updateProperties()
-					node:updateEffects()
 				end
 			end
+			node:update()
+			node:updateProperties()
+			node:updateEffects()
 		end
 	end
 end
@@ -465,7 +448,11 @@ end
 
 function clouds.conditionCheck()
 	local cell = tes3.getPlayerCell()
-	if not cell or not cell.isOrBehavesAsExterior then return end
+	if not cell then return end
+	if not cell.isOrBehavesAsExterior then
+		clouds.detachAll()
+		return
+	end
 
 	toWeather = WtC.nextWeather or WtC.currentWeather
 
@@ -500,10 +487,14 @@ function clouds.onLoaded()
 
 	debugLog("Game loaded.")
 
-	if not recolourRegistered then
-		event.register(tes3.event.simulate, reColour)
-		recolourRegistered = true
-	end
+	util.removeTimers({ recolourTimer })
+	recolourTimer = timer.start {
+		type = timer.simulate,
+		duration = RECOLOUR_INTERVAL,
+		iterations = -1,
+		persist = false,
+		callback = reColour,
+	}
 
 	startTimer()
 	clouds.detachAll()
@@ -512,14 +503,9 @@ end
 
 function clouds.cleanup()
 	clouds.detachAll()
-	util.removeTimers({ conditionTimer, appCullTimer, delayTimer })
+	util.removeTimers({ conditionTimer, recolourTimer, delayTimer })
 
-	if recolourRegistered then
-		event.unregister(tes3.event.simulate, reColour)
-		recolourRegistered = false
-	end
-
-	conditionTimer, delayTimer, appCullTimer = nil, nil, nil
+	conditionTimer, delayTimer, recolourTimer = nil, nil, nil
 end
 
 return clouds
