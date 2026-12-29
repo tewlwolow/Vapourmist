@@ -40,13 +40,16 @@ local HORIZONTAL_SPREAD = 1.2 -- raise to cover more ground (thins the mist)
 
 local CUTOFF_COEFF = 4
 
+-- Lowest mist centre above water, so that no particle dips below the surface.
+local WATER_CLEARANCE = PARTICLE_SIZE + EMITTER_DEPTH / 2
+
 -- 1.0 = exactly the fog/sun blend; above 1.0 is lighter, below is darker.
 local MIST_BRIGHTNESS = 0.96
 
 local BLACK = { r = 0, g = 0, b = 0 }
 
 -- Share of sun colour mixed into the mist colour
-local SUN_STRENGTH = 0.2
+local SUN_STRENGTH = 0.3
 local LOW_SUN_BOOST = 1.4
 
 local HEIGHTS = { 1156, 1200, 1260, 1300 }
@@ -97,6 +100,15 @@ local function getMistPosition(cell)
 	else
 		return (average / denom) + height
 	end
+end
+
+-- Exteriors have water at 0; interiors behaving as exteriors may have their own level.
+local function getMinimumHeight(cell)
+	if cell.isInterior then
+		if not cell.hasWater then return -math.huge end
+		return cell.waterLevel + WATER_CLEARANCE
+	end
+	return WATER_CLEARANCE
 end
 
 local function isAvailable(weather, gameHour)
@@ -210,7 +222,7 @@ end
 -- Colour logic
 
 local function getMistColourMix(fogComp, skyComp)
-	return math.lerp(fogComp, skyComp, 0.08)
+	return math.lerp(fogComp, skyComp, 0.03)
 end
 
 local function getModifiedColour(comp)
@@ -334,7 +346,7 @@ local function addMist()
 	local mistPosition = tes3vector3.new(
 		playerPos.x,
 		playerPos.y,
-		getMistPosition(cell)
+		math.max(getMistPosition(cell), getMinimumHeight(cell))
 	)
 
 	local mistMesh = MESH:clone()

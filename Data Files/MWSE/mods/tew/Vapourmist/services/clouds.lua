@@ -38,7 +38,7 @@ local MIN_SPEED = 15
 local CUTOFF_COEFF = 4
 
 -- 1.0 = exactly the fog/sun blend; above 1.0 is lighter, below is darker.
-local CLOUD_BRIGHTNESS = 1.1
+local CLOUD_BRIGHTNESS = 1.0
 
 local BLACK = { r = 0, g = 0, b = 0 }
 
@@ -47,7 +47,7 @@ local BLACK = { r = 0, g = 0, b = 0 }
 local HORIZONTAL_SPREAD = 1.5
 
 -- Share of sun colour mixed into the fog colour
-local SUN_STRENGTH = 0.3
+local SUN_STRENGTH = 0.4
 local LOW_SUN_BOOST = 1.4
 
 local HEIGHTS = { 5600, 5900, 6300, 6200, 6800, 7100, 7500, 7900, 8200, 8500, 9200, 9800 }
