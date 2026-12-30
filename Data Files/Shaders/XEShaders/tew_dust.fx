@@ -1,12 +1,9 @@
 int mgeflags = 14;
 
 // ============================================================
-// Combined underwater/cave dust raymarch + volumetric fogbox
-// Dust:    vtastek v0.01a
+// Combined underwater/cave dust + volumetric fogbox
+// Dust:    vtastek v0.01a, tweaked by tewlwolow
 // Fogbox:  G7 & Safebox, adapted to MGEXE by tewlwolow
-// Merge:   dust is resolved first (feeds its result as the
-//          "scene color" into the fog pass, exactly the way
-//          the original dust shader consumes lastshader).
 // ============================================================
 
 // ---------------- shared / lua-exposed params ----------------
@@ -27,132 +24,89 @@ float fov;
 
 // ---------------- dust controls ----------------
 
-// Density:
-// 0   = no particles
-// 20  = maximum particles
+// Share of grid cells holding a particle (sparseness). 0 disables.
+float dustAmount = 0.08;
+
+// Multiplier on dustAmount, 0 = no particles
 float dustDensity = 1.0;
 
-// Particle size multiplier
-float dustSize = 3.7;
+// Particle size. 1.0 = the underwater shader's size.
+// Keep at or below 0.45, or particles get clipped at cell edges.
+float dustSize = 0.4;
 
-// Distance between particle cells
-float dustCellSize = 32.0;
+// Distance between particle cells, world units
+float dustCellSize = 40.0;
 
-// Animation speed
+// Air current, world units per second
+float3 dustDrift = float3(0.6, 0.4, -0.35);  // negative z = slowly settling
+
+// Individual sway: speed and distance (keep distance below 0.15 * cell size)
 float dustTimeScale = 0.12;
+float dustMotionScale = 3.0;
 
-// Movement amplitude
-float dustMotionScale = 6.0;
+// How far dust is visible
+float dustMaxDistance = 700.0;
 
-// Particle shape:
-// 1 = diamond
-// 2 = sphere
-// 4+ = cube-like
-float dustShape = 1.9;
-
-// Raymarch limits
-float dustMaxDistance = 1200.0;
-float dustSurfaceDistance = 0.01;
-
-// Fade controls
+// Fade in close to the camera
 float dustFadeStart = 20.0;
 float dustFadeEnd = 80.0;
 
-// Material threshold
-// Lower = more particles visible
-// Higher = only brighter particles
-float dustMaterialBias = 0.4;
-
 // Dust visibility / brightness
-// 0   = invisible
-// 1   = old strength
-// 0.15-0.35 = natural cave dust
-float dustOpacity = 0.17;
+float dustOpacity = 0.24;
 
-// Neutral fallback color used when no fog volume is nearby (avoids dust
-// tinting toward black - see dustTint fallback in the main pass).
-float3 dustBaseColor = float3(0.85, 0.82, 0.75);
+// How much a particle hides what is behind it, 0 = purely additive
+float dustOcclusion = 0.3;
 
-// How much the particle shape exponent (dustShape) varies per-particle.
-// 0 = every particle uses exactly dustShape. Higher = more mix of
-// diamond/sphere/cube-ish silhouettes for a less uniform look.
-float dustShapeVariation = 0.35;
+// Earthy mineral tint, applied on top of the fog colour
+float3 dustEarthTint = float3(1.0, 0.91, 0.78);
 
-// How much particle opacity varies per-particle, as a fraction of
-// dustOpacity. 0 = every particle equally opaque. 1 = some particles
-// can fade almost to nothing while others hit full dustOpacity.
+// 0 = all particles equally bright, 1 = some nearly invisible
 float dustOpacityVariation = 0.3;
 
-// Static height falloff: dust thins out with height above the floor,
-// scaled against the fog volume's own vertical extent (fogRadius.z)
-// rather than a fixed world-unit rate - a fixed rate would be wildly
-// too strong or too weak depending on how tall a given interior's fog
-// volume actually is, since room sizes vary a lot.
-// dustHeightFalloffRange: falloff completes over this many multiples of
-// fogRadius.z above the floor. Smaller = falloff happens closer to the
-// ground, larger = dust stays visible higher up.
-// dustHeightFalloffStrength: how much dust is reduced at the top of
-// that range. 1.0 = fully gone, 0.5 = only halved. Capped below 1 by
-// default so dust never fully vanishes, just thins.
+// Swirl: neighbouring particles move together, world units
+float dustSwirl = 2.5;
+
+// Cut dust off at the water surface. Set false if dry rooms lose their dust.
+bool dustStopAtWater = true;
+
+// Light response, estimated from the surrounding screen colours
+float dustLightResponse = 0.7;   // 0 = off, 1 = full
+float dustLightMin = 0.35;       // brightness in darkness
+float dustLightGain = 5.0;       // how quickly it brightens
+float dustLightTint = 0.35;      // how much it takes on the light's colour
+
+// Neutral fallback color used when no fog volume is nearby
+float3 dustBaseColor = float3(0.85, 0.82, 0.75);
+
+// Dust thins with height above the floor, relative to fogRadius.z
 float dustHeightFalloffRange = 1.5;
 float dustHeightFalloffStrength = 0.65;
 
-// Makes particles genuinely bigger (real SDF geometry, not just less
-// transparent) near the floor, so dust reads as visibly pooled/settled
-// there even when looking straight down - a short vertical raymarch has
-// far fewer chances to hit a particle than a long horizontal one, so
-// opacity alone can't fix that; the particles themselves need to be
-// larger/denser near the ground to be reliably hit at all.
-// 0 = no boost, higher = more dramatic pooling near the floor.
-float dustPoolingBoost = 1.5;
+// Extra particle size near the floor, 0 = none
+float dustPoolingBoost = 0.5;
 
 // -- fogbox params --
-// Single fog volume, matching tew_fogbox.fx - interior.lua only ever
-// registers one fog ID against this shader, so no array/indexing needed.
 float3 fogCenter;
 float3 fogRadius;
 float3 fogColor;
 float fogDensity;
 
-// Overall multiplier on final fog density - an easy dial to make fog
-// lighter/heavier without needing to touch the fogDensity data itself.
 float fogDensityScale = 0.60;
 
 // ---------------- constants ----------------
 
-static const float2 invproj = 2.0 * tan(0.5 * radians(fov)) * float2(1.0, rcpres.x / rcpres.y);
-static const float3 spherePosBase = float3(-24900.0, -13000.0, 0.0);
-
-// Static 3-layer stack, derived from the single fogCenter/fogRadius/
-// fogDensity - each layer is a fixed offset/scale of the same base
-// volume, giving a low dense layer, a mid layer, and a thin wispy top
-// layer instead of one uniform block. No raymarch, no per-frame
-// breathing - purely static geometry, animated only via the drift
-// noise below.
-static const float LAYER_CENTER_Z_FRAC[3] = { -0.6, 0.2, 1.1 };  // fraction of radius.z
+// Static 3-layer fog stack: low/dense, mid, high/wispy
+static const float LAYER_CENTER_Z_FRAC[3] = { -0.6, 0.2, 1.1 };
 static const float LAYER_RADIUS_Z_SCALE[3] = { 0.6, 1.0, 1.8 };
 
-// Exponential height falloff: fog thins out the higher above the base
-// fogCenter.z it sits, like real ground fog. Bigger = thinner fog,
-// faster falloff with height. Bottom layer (LAYER_CENTER_Z_FRAC[0] is
-// negative, i.e. below fogCenter.z) is never affected - only the mid/
-// high layers thin out, giving the fog a settled, ground-hugging look.
-// At typical interior fogRadius.z, this rate puts the mid layer at
-// roughly 70% and the top layer at roughly 15% of base density.
 static const float HEIGHT_FALLOFF_RATE = 0.0044;
 
-// Slow noise-driven drift. Scrolls linearly with time (not sin/cos), so
-// it doesn't produce a uniform screen-wide pulsing - it's spatial noise
-// sliding past, not a global oscillation.
-static const float NOISE_SCALE = 0.00035;
-static const float2 DRIFT_SPEED = float2(40.0, 22.0); // world units/sec
+static const float NOISE_SCALE = 0.0015;
+static const float2 DRIFT_SPEED = float2(18.0, 10.0);
+static const float NOISE_SAMPLE_DIST = 400.0;
 static const float DRIFT_MIN = 0.8;
 static const float DRIFT_MAX = 1.2;
 
-// Interleaved gradient noise - per-pixel pseudo-random dither that never
-// tiles visibly (unlike a small ordered/Bayer matrix, which becomes its
-// own visible pattern over large flat regions). Same cost as the old
-// matrix lookup, no extra texture needed.
 // http://www.iryoku.com/next-generation-post-processing-in-call-of-duty-advanced-warfare
 float interleavedGradientNoise(float2 vpos) {
     float3 magic = float3(0.06711056, 0.00583715, 52.9829189);
@@ -173,12 +127,6 @@ float4 sample0(sampler2D s, float2 t) {
     return tex2Dlod(s, float4(t, 0.0, 0.0));
 }
 
-float3 toView(float2 tex) {
-    float depth = sample0(s2, tex).r;
-    float2 xy = depth * (tex - 0.5) * invproj;
-    return float3(xy, depth);
-}
-
 float3 toWorld(float2 tex) {
     float3 v = float3(mview[0][2], mview[1][2], mview[2][2]);
     v += (1.0/mproj[0][0] * (2.0*tex.x-1.0)).xxx * float3(mview[0][0], mview[1][0], mview[2][0]);
@@ -186,9 +134,6 @@ float3 toWorld(float2 tex) {
     return v;
 }
 
-// Cheap 2D drift noise for fog patchiness - sampled once per layer at
-// the point the ray enters the box, not per raymarch step, so this
-// stays cheap regardless of box size.
 float hash21(float2 p) {
     p = frac(p * float2(123.34, 456.21));
     p += dot(p, p + 45.32);
@@ -206,102 +151,135 @@ float noise2D(float2 p) {
     return lerp(lerp(a, b, u.x), lerp(c, d, u.x), u.y);
 }
 
-// ---------------- dust: distance field ----------------
+// ---------------- dust particles ----------------
 
-float sdSuperShape(float3 p, float r, float n)
+float3 hash3(float3 p)
 {
-    return pow(
-        pow(abs(p.x), n) +
-        pow(abs(p.y), n) +
-        pow(abs(p.z), n),
-        1.0 / n
-    ) - r;
+    p = frac(p * float3(0.1031, 0.1030, 0.0973));
+    p += dot(p, p.yxz + 33.33);
+    return frac((p.xxy + p.yxx) * p.zyx);
 }
 
-// STRIPPED DOWN INNER MATH - No trig, no branches.
-float GetDistOnly(float3 p)
+// Opacity of one particle. q is the offset across the view ray,
+// px the size of a pixel there.
+float dustSprite(float2 q, float3 kind, float sizeMult, float px)
 {
-    float invCell = 1.0 / dustCellSize;
-    float3 basePos = float3(-24900.0, -13000.0, 0.0);
+    // mostly fine grains, a few larger ones
+    float size = dustSize * sizeMult * (0.6 + 1.0 * kind.y * kind.y);
+    float a = 0;
 
-    // Define particle identity and local coordinates from the SAME grid.
-    // Do not wrap coordinates after applying animated offsets: that makes
-    // the seed/shape jump at cell boundaries and can create flickering.
-    float3 gridPos = (p + eyepos - basePos - 2.0) * invCell;
-    float3 cellIndex = floor(gridPos);
-    float3 q = (frac(gridPos) - 0.5) * dustCellSize;
-
-    float3 h = frac(cellIndex * 0.3183099 + 0.1) * 17.0;
-    float r1 = frac(h.x * h.y * h.z * (h.x + h.y + h.z));
-
-    // Smooth, deterministic per-particle movement within its own cell.
-    float timeFactor = time * dustTimeScale + r1 * 6.2831;
-    float3 phase = float3(-12450.0, -5200.0, 0.0)
-                 + timeFactor * float3(1.0, 1.3, 0.9);
-    float3 sphereOffset =
-        (abs(frac(phase * 0.159155) * 4.0 - 2.0) - 1.0)
-        * dustMotionScale;
-    q -= sphereOffset;
-
-    float radius = (0.1 + 0.4 * frac(r1 * 43.123)) * dustSize;
-    float densityScale = saturate(dustDensity / 20.0);
-    radius *= densityScale;
-
-    float worldZ = p.z + eyepos.z;
-    float heightAboveFloor = max(0.0, worldZ - fogCenter.z);
-    float heightRange = max(1.0, fogRadius.z * dustHeightFalloffRange);
-    float heightNorm = saturate(heightAboveFloor / heightRange);
-    float poolBoost = lerp(1.0 + dustPoolingBoost, 1.0,
-                           smoothstep(0.0, 1.0, heightNorm));
-    radius *= poolBoost;
-
-    float shapeJitter = (frac(r1 * 29.71) - 0.5) * 2.0 * dustShapeVariation;
-    float shapeN = max(1.0, dustShape + shapeJitter);
-
-    float dist = sdSuperShape(q, radius, shapeN);
-    return dist;
-}
-
-// VISUALS ONLY (Executed ONCE outside the loop)
-float GetMaterial(float3 p)
-{
-    float invCell = 1.0 / dustCellSize;
-    float3 basePos = float3(-24900.0, -13000.0, 0.0);
-    float3 gridPos = (p + eyepos - basePos - 2.0) * invCell;
-    float3 cellIndex = floor(gridPos);
-
-    float3 h = frac(cellIndex * 0.3183099 + 0.1) * 17.0;
-    float r1 = frac(h.x * h.y * h.z * (h.x + h.y + h.z));
-
-    // Constant over the particle; no spatial mask, so it cannot create
-    // holes inside the mote. The same seed identifies the geometry above.
-    return lerp(0.85, 1.0, frac(r1 * 37.719));
-}
-
-float RayMarch(float3 ro, float3 rd, float maxRange)
-{
-    float dO = 0.0;
-
-    [loop]
-    for (int i = 0; i < 128; i++)
+    if (kind.x < 0.66)
     {
-        float3 p = ro + dO * rd;
-        float dS = GetDistOnly(p);
-
-        // A hit is detected before stepping. Conservative stepping reduces
-        // overshoot from the approximate super-shape distance estimator.
-        if (dS <= dustSurfaceDistance)
-            return dO;
-
-        dO += max(dS * 0.5, dustSurfaceDistance * 0.5);
-        if (dO > maxRange)
-            return dO;
+        // Soft mote with a faint halo
+        float r = max(0.8 * size, px);
+        float d2 = dot(q, q) / (r * r);
+        a = (exp(-2 * d2) + 0.2 * exp(-0.25 * d2)) * saturate(0.8 * size / r + 0.3);
+    }
+    else if (kind.x < 0.84)
+    {
+        // Ragged flake
+        float angle = atan2(q.y, q.x);
+        float r = 1.8 * size * (1 + 0.3 * sin(3 * angle + 40 * kind.z) + 0.18 * sin(5 * angle + 17 * kind.z));
+        float d = length(q * float2(1, 1.6));
+        // last term stops sub-pixel flakes shimmering
+        a = 0.8 * (1 - smoothstep(r - px, r + px, d)) * saturate(1.8 * size / px + 0.2);
+    }
+    else if (kind.x < 0.90)
+    {
+        // Curled fibre, tapering to its ends
+        float len = 6.5 * size;
+        float x = q.x / len;
+        float y = q.y - len * ((kind.z - 0.5) * 0.9 * x * x + 0.12 * sin(4 * x + 20 * kind.z));
+        float width = 0.4 * size * saturate(1 - x * x);
+        float w = max(width, px);
+        a = (1 - smoothstep(0.5 * w, 1.5 * w, abs(y))) * step(abs(x), 1) * saturate(width / w + 0.15);
+    }
+    else
+    {
+        // Clump of small grains
+        float r = max(0.55 * size, px);
+        float2 o1 = (kind.yz - 0.5) * 6 * size;
+        float2 o2 = float2(kind.z - 0.8, 0.3 - kind.y) * 5 * size;
+        float3 d2 = float3(dot(q, q), dot(q - o1, q - o1), dot(q - o2, q - o2)) / (r * r);
+        a = saturate(dot(exp(-1.5 * d2), float3(1, 0.8, 0.6))) * saturate(0.55 * size / r + 0.3);
     }
 
-    // If all iterations are used without finding a surface, report a miss.
-    // Returning dO here falsely treats the last ray position as a particle
-    // hit, which can create a large phantom/moving shape that masks other motes.
-    return maxRange + max(1.0, dustSurfaceDistance);
+    return a;
+}
+
+// Total dust coverage along the ray from the camera, up to maxDist.
+// Walks the world space grid cell by cell.
+float dustAlong(float3 rd, float maxDist, float pixel, out float meanDist)
+{
+    rd = normalize(rd + 0.00001);
+    float3 origin = (eyepos - dustDrift * time) / dustCellSize;
+    float3 cell = floor(origin);
+    float3 dir = sign(rd);
+    float3 tDelta = 1 / max(abs(rd), 0.0001);
+    float3 tNext = (dir * (cell - origin) + 0.5 * dir + 0.5) * tDelta;
+    float range = min(maxDist, dustMaxDistance);
+    if (dustStopAtWater) {
+        if (eyepos.z < waterlevel)
+            range = 0;
+        else if (rd.z < 0)
+            range = min(range, (eyepos.z - waterlevel) / -rd.z);
+    }
+    float distSum = 0;
+    float limit = range / dustCellSize;
+    float share = saturate(dustAmount * dustDensity);
+    float heightRange = max(1.0, fogRadius.z * dustHeightFalloffRange);
+    float entry = 0;
+    float total = 0;
+
+    [loop] for (int i = 0; i < 48; i++)
+    {
+        if (entry > limit || total > 0.95)
+            break;
+
+        if (hash3(cell).x < share)
+        {
+            float3 kind = hash3(cell + 71.7);
+            float3 place = hash3(cell + 19.3);
+            float3 sway = dustMotionScale / dustCellSize
+                        * sin(time * dustTimeScale * (2.5 + 3.0 * place) + 6.2831853 * place.zxy);
+            float3 swirl = dustSwirl / dustCellSize
+                         * sin(time * 0.25 + dot(cell, float3(0.7, 0.9, 0.5)) + float3(0.0, 2.1, 4.2));
+            float3 rel = cell + 0.32 + 0.36 * place + sway + swirl - origin;
+            float t = dot(rel, rd);
+            float dist = t * dustCellSize;
+
+            if (t > 0 && t < limit)
+            {
+                float3 offset = (rd * t - rel) * dustCellSize;
+                float3 axis = hash3(cell + 43.1) - 0.5;
+                axis = normalize(axis - rd * dot(axis, rd) + 0.0001);
+                float2 q = float2(dot(offset, axis), dot(offset, cross(rd, axis)));
+
+                // height above the floor: bigger and brighter low down
+                float worldZ = eyepos.z + rel.z * dustCellSize;
+                float h = smoothstep(0.0, 1.0, saturate((worldZ - fogCenter.z) / heightRange));
+                float sizeMult = 1.0 + dustPoolingBoost * (1.0 - h);
+                float heightFade = 1.0 - dustHeightFalloffStrength * h;
+
+                float fade = smoothstep(dustFadeStart, dustFadeEnd, dist)
+                           * (1.0 - saturate(dist / dustMaxDistance));
+                float vary = 1.0 - dustOpacityVariation * place.x;
+
+                float a = dustSprite(q, kind, sizeMult, dist * pixel) * fade * heightFade * vary;
+                float added = (1 - total) * a;
+                total += added;
+                distSum += added * dist;
+            }
+        }
+
+        entry = min(tNext.x, min(tNext.y, tNext.z));
+        float3 axisStep = step(tNext, tNext.yzx) * step(tNext, tNext.zxy);
+        cell += axisStep * dir;
+        tNext += axisStep * tDelta;
+    }
+
+    meanDist = distSum / max(total, 0.0001);
+    return total;
 }
 
 // ---------------- fogbox: box density ----------------
@@ -325,7 +303,7 @@ float boxDensity(float3 wpos, float3 wdir, float3 p, float3 r, float dbuffer, ou
     if (tF < 0.0 || tN > dbuffer) return 0.0;
 
     tN = max(tN, 0.0);
-    tNear = tN; // distance to where the ray enters the box - used to sample world position for the drift noise
+    tNear = tN;
 
     float wl = waterlevel - 5;
     float3 waterProbe = wpos + wdir * tF;
@@ -359,100 +337,15 @@ float boxDensity(float3 wpos, float3 wdir, float3 p, float3 r, float dbuffer, ou
     return f * fogDensityScale;
 }
 
+// Fog between the camera and tMax: returns the light the fog adds,
+// trans is how much of what lies behind still shows.
+float3 fogAlong(float3 pos, float3 dir, float tMax, out float trans) {
+    float3 added = 0;
+    trans = 1;
 
-// ---------------- combined pass ----------------
-
-float4 dustfog(float2 tex : TEXCOORD0, float2 vpos : VPOS) : COLOR0 {
-
-    float4 scenecol = sample0(s0, tex);
-    float3 v = toWorld(tex);           // un-normalized world ray (used by both passes)
-    float depth = sample0(s2, tex).r;  // shared depth buffer sample
-
-    // Fog color used to tint dust particles so they match the current
-    // fog volume. Falls back to dustBaseColor when there's little/no
-    // fog nearby, instead of tinting toward black.
-    float fogInfluence = saturate(fogDensity);
-    float3 dustTint = lerp(dustBaseColor, fogColor, fogInfluence);
-    float3 dustTintLinear = dustTint * dustTint; // approx gamma->linear, matches the fog pass below
-
-    // ================= DUST PASS =================
-    float dm = length(toView(tex));
-    float3 ro = float3(0.0, 0.0, 0.0);
-    float3 rd = normalize(v);
-
-    // Capping the march at dm (the actual visible surface depth) rather
-    // than always marching to dustMaxDistance is a free win, not a
-    // visual tradeoff: the check below already discards any result with
-    // d >= dm (dust behind the wall/floor isn't drawn), so continuing to
-    // march past that point was always wasted work - this just stops
-    // sooner instead of computing a result that gets thrown away.
-    // Especially significant for interiors, where dm (room depth) is
-    // usually far smaller than dustMaxDistance (1200).
-    float d = RayMarch(ro, rd, min(dustMaxDistance, dm));
-    float3 p = ro + rd * d;
-
-    float3 col;
-    if (d > dustMaxDistance || dm < d) {
-        col = scenecol.rgb;
-    }
-    else {
-        float sp = GetMaterial(p);
-
-        // Per-particle opacity variation: unique deterministic factor
-        // from this particle's world position, so neighboring motes
-        // don't all render at identical strength.
-        float opacityMult = 1.0; // Stable opacity while diagnosing/fixing surface flicker.
-
-        // Static height falloff: thins dust with height above the floor,
-        // same reference (fogCenter.z) as the fog volume - concentrates
-        // dust near the ground like it's settled there, no animation.
-        // Normalized against fogRadius.z so it auto-scales with however
-        // tall this interior's fog volume actually is.
-        float worldZ = p.z + eyepos.z;
-        float heightAboveFloor = max(0.0, worldZ - fogCenter.z);
-        float heightRange = max(1.0, fogRadius.z * dustHeightFalloffRange);
-        float heightNorm = saturate(heightAboveFloor / heightRange);
-        float heightFalloff = lerp(1.0, 1.0 - dustHeightFalloffStrength, smoothstep(0.0, 1.0, heightNorm));
-
-        float dustAmount =
-            smoothstep(dustFadeStart,dustFadeEnd,d)
-            *
-            saturate(sp-dustMaterialBias)
-            *
-            dustOpacity
-            *
-            opacityMult
-            *
-            heightFalloff;
-
-        float3 sceneLinear = pow(scenecol.rgb,2.2);
-
-        float distanceFade =
-            1.0 - saturate(d / dustMaxDistance);
-
-        dustAmount *= distanceFade;
-
-        // subtle fog-colored particle tint
-        float3 dustColor =
-            dustTintLinear * dustAmount;
-
-        // blend dust into scene
-        float3 linCol = sceneLinear + dustColor;
-        col = pow(linCol, 1.0/2.2); // back to gamma space so it matches scenecol for the fog pass below
-    }
-
-    // ================= FOG PASS =================
-    float3 color = col;
-    float3 pos = eyepos;
-    float3 dir = v;
-
-    // gamma -> linear
-    color = pow(color, 2.2);
-
-    // Draw the fog as 3 stacked static layers (low/dense, mid, high/wispy)
-    // built from the single lua-supplied fogCenter/fogRadius/fogDensity -
-    // interior.lua only ever registers one fog volume (FOG_ID "tew_interior").
     if (fogDensity > 0.0) {
+        float sampleStep = NOISE_SAMPLE_DIST / length(dir);
+
         [unroll]
         for (int i = 0; i < 3; i++) {
             float3 center = fogCenter;
@@ -462,33 +355,84 @@ float4 dustfog(float2 tex : TEXCOORD0, float2 vpos : VPOS) : COLOR0 {
             radius.z *= LAYER_RADIUS_Z_SCALE[i];
 
             float tNear;
-            float density = boxDensity(pos, dir, center, radius, depth, tNear);
+            float density = boxDensity(pos, dir, center, radius, tMax, tNear);
             if (density > 0.0) {
                 float fogScalar = 1.0 / sqrt(dot(radius, radius));
                 density = density * fogScalar * fogDensity;
 
-                // exponential height falloff above the base fogCenter.z
                 float heightAboveBase = max(0.0, center.z - fogCenter.z);
                 density *= exp(-heightAboveBase * HEIGHT_FALLOFF_RATE);
 
-                // slow drifting noise, sampled at the world XY where the
-                // ray enters this layer, scrolled linearly by time
-                float3 entryPos = pos + dir * tNear;
-                float2 driftUV = (entryPos.xy + time * DRIFT_SPEED) * NOISE_SCALE;
-                float n = noise2D(driftUV);
-                density *= lerp(DRIFT_MIN, DRIFT_MAX, n);
+                // sampled out along the ray, so patches form around you
+                float3 samplePos = pos + dir * (tNear + sampleStep);
+                float2 driftUV = (samplePos.xy + time * DRIFT_SPEED) * NOISE_SCALE;
+                density *= lerp(DRIFT_MIN, DRIFT_MAX, noise2D(driftUV));
 
-                color = lerp(fogColor * fogColor, color, exp(-0.5 * density));
+                float e = exp(-0.5 * density);
+                added = lerp(fogColor * fogColor, added, e);
+                trans *= e;
             }
         }
+    }
+
+    return added;
+}
+
+// Average colour of the screen around this pixel, linear
+float3 nearbyLight(float2 tex) {
+    float3 sum = 0;
+
+    [unroll]
+    for (int i = 0; i < 8; i++) {
+        float angle = 0.7853982 * i;
+        float radius = (i % 2 == 0) ? 0.05 : 0.12;
+        sum += pow(sample0(s0, tex + radius * float2(cos(angle), sin(angle))).rgb, 2.2);
+    }
+
+    return sum / 8.0;
+}
+
+// ---------------- combined pass ----------------
+
+float4 dustfog(float2 tex : TEXCOORD0, float2 vpos : VPOS) : COLOR0 {
+
+    float4 scenecol = sample0(s0, tex);
+    float3 v = toWorld(tex);           // un-normalized world ray
+    float depth = sample0(s2, tex).r;
+
+    // ================= DUST PASS =================
+    // Tint dust to match the fog volume, neutral when there is no fog
+    float3 dustTint = lerp(dustBaseColor, fogColor, saturate(fogDensity)) * dustEarthTint;
+    float3 dustTintLinear = dustTint * dustTint;
+
+    float meanDist;
+    float coverage = dustAlong(v, depth * length(v), 2.0 * rcpres.x / mproj[0][0], meanDist);
+
+    // Scene with fog up to the wall
+    float sceneTrans;
+    float3 sceneFog = fogAlong(eyepos, v, depth, sceneTrans);
+    float3 color = pow(scenecol.rgb, 2.2) * sceneTrans + sceneFog;
+
+    // Dust with fog only up to its own distance
+    if (coverage > 0.0) {
+        float3 light = nearbyLight(tex);
+        float lum = dot(light, float3(0.2126, 0.7152, 0.0722));
+        float brightness = lerp(1.0, min(dustLightMin + lum * dustLightGain, 2.0), dustLightResponse);
+        float3 hue = lerp(1.0, clamp(light / max(lum, 0.001), 0.0, 2.0), dustLightTint * saturate(lum * 20.0));
+        float3 dustColor = dustTintLinear * hue * brightness;
+
+        float dustTrans;
+        float3 dustFog = fogAlong(eyepos, v, meanDist / length(v), dustTrans);
+
+        color = color * (1.0 - coverage * dustOcclusion)
+              + coverage * (dustOcclusion * dustFog + dustOpacity * dustTrans * dustColor);
     }
 
     // linear -> gamma
     color = pow(color, 1.0/2.2);
 
     // dithering
-    float dithering = (interleavedGradientNoise(vpos) - 0.5) / 128.0;
-    color += dithering;
+    color += (interleavedGradientNoise(vpos) - 0.5) / 128.0;
 
     return float4(color, 1.0);
 }
