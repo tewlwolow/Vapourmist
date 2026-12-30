@@ -160,48 +160,60 @@ float3 hash3(float3 p)
     return frac((p.xxy + p.yxx) * p.zyx);
 }
 
+// Hard-edged coverage from a signed distance, about one pixel of antialiasing.
+// The last term dims sub-pixel particles so they don't shimmer.
+float dustEdge(float d, float size, float px)
+{
+    return (1 - smoothstep(-0.7 * px, 0.7 * px, d)) * saturate(1.6 * size / px + 0.15);
+}
+
 // Opacity of one particle. q is the offset across the view ray,
 // px the size of a pixel there.
 float dustSprite(float2 q, float3 kind, float sizeMult, float px)
 {
-    // mostly fine grains, a few larger ones
-    float size = dustSize * sizeMult * (0.6 + 1.0 * kind.y * kind.y);
+    // mostly fine grit, a few larger pieces
+    float size = dustSize * sizeMult * (0.45 + 1.1 * kind.y * kind.y);
+    float seed = 6.2831853 * kind.z;
     float a = 0;
 
-    if (kind.x < 0.66)
+    if (kind.x < 0.62)
     {
-        // Soft mote with a faint halo
-        float r = max(0.8 * size, px);
-        float d2 = dot(q, q) / (r * r);
-        a = (exp(-2 * d2) + 0.2 * exp(-0.25 * d2)) * saturate(0.8 * size / r + 0.3);
+        // Gritty mineral grain: lumpy, slightly squashed, no glow
+        float2 p = q * float2(1.0, 1.15 + 0.4 * frac(kind.z * 7.13));
+        float angle = atan2(p.y, p.x);
+        float r = size * (1 + 0.22 * sin(2 * angle + seed)
+                            + 0.16 * sin(3 * angle + 2.7 * seed)
+                            + 0.09 * sin(5 * angle + 4.1 * seed));
+        a = dustEdge(length(p) - max(r, 0.6 * px), size, px);
     }
-    else if (kind.x < 0.84)
+    else if (kind.x < 0.82)
     {
-        // Ragged flake
-        float angle = atan2(q.y, q.x);
-        float r = 1.8 * size * (1 + 0.3 * sin(3 * angle + 40 * kind.z) + 0.18 * sin(5 * angle + 17 * kind.z));
-        float d = length(q * float2(1, 1.6));
-        // last term stops sub-pixel flakes shimmering
-        a = 0.8 * (1 - smoothstep(r - px, r + px, d)) * saturate(1.8 * size / px + 0.2);
+        // Angular rock chip, one side slightly darker
+        float d = max(abs(q.x) - 1.6 * size, abs(q.y) - 0.8 * size);
+        d = max(d, dot(q, float2(0.6, 0.8)) - size * (0.6 + 0.7 * frac(kind.z * 3.7)));
+        d = max(d, dot(q, float2(-0.8, 0.6)) - size * (0.7 + 0.7 * frac(kind.z * 5.3)));
+        float shade = 0.65 + 0.35 * saturate(0.5 + q.x / (3 * size));
+        a = dustEdge(d, size, px) * shade;
     }
-    else if (kind.x < 0.90)
+    else if (kind.x < 0.96)
     {
-        // Curled fibre, tapering to its ends
-        float len = 6.5 * size;
-        float x = q.x / len;
-        float y = q.y - len * ((kind.z - 0.5) * 0.9 * x * x + 0.12 * sin(4 * x + 20 * kind.z));
-        float width = 0.4 * size * saturate(1 - x * x);
-        float w = max(width, px);
-        a = (1 - smoothstep(0.5 * w, 1.5 * w, abs(y))) * step(abs(x), 1) * saturate(width / w + 0.15);
+        // Crumb: a few grains stuck together
+        float2 o1 = size * float2(cos(seed), sin(seed));
+        float2 o2 = size * 1.05 * float2(cos(seed + 2.3), sin(seed + 2.3));
+        float2 o3 = size * 1.7 * float2(cos(seed + 0.45), sin(seed + 0.45));
+        float d = min(length(q) - 0.75 * size, length(q - o1) - 0.55 * size);
+        d = min(d, min(length(q - o2) - 0.45 * size, length(q - o3) - 0.35 * size));
+        a = 0.9 * dustEdge(d, size, px);
     }
     else
     {
-        // Clump of small grains
-        float r = max(0.55 * size, px);
-        float2 o1 = (kind.yz - 0.5) * 6 * size;
-        float2 o2 = float2(kind.z - 0.8, 0.3 - kind.y) * 5 * size;
-        float3 d2 = float3(dot(q, q), dot(q - o1, q - o1), dot(q - o2, q - o2)) / (r * r);
-        a = saturate(dot(exp(-1.5 * d2), float3(1, 0.8, 0.6))) * saturate(0.55 * size / r + 0.3);
+        // Rare short, bent fibre
+        float len = 3.5 * size;
+        float x = q.x / len;
+        float y = q.y - len * (kind.y - 0.5) * 0.8 * x * x;
+        float width = 0.25 * size * saturate(1 - x * x);
+        float d = max(abs(y) - max(width, 0.5 * px), abs(q.x) - len);
+        a = 0.7 * dustEdge(d, size, px);
     }
 
     return a;
