@@ -49,7 +49,7 @@ local MIST_BRIGHTNESS = 0.96
 local BLACK = { r = 0, g = 0, b = 0 }
 
 -- Share of sun colour mixed into the mist colour
-local SUN_STRENGTH = 0.3
+local SUN_STRENGTH = 0.15
 local LOW_SUN_BOOST = 1.4
 
 local HEIGHTS = { 1156, 1200, 1260, 1300 }

@@ -19,7 +19,7 @@ local TIMER_DURATION = 0.3
 local FADE_SECONDS = 10 -- Fade duration in seconds
 
 -- Share of sun colour mixed into the mist colour
-local SUN_STRENGTH = 0.22
+local SUN_STRENGTH = 0.2
 local LOW_SUN_BOOST = 1.4
 
 local WtC = tes3.worldController.weatherController

@@ -47,7 +47,7 @@ local BLACK = { r = 0, g = 0, b = 0 }
 local HORIZONTAL_SPREAD = 1.5
 
 -- Share of sun colour mixed into the fog colour
-local SUN_STRENGTH = 0.4
+local SUN_STRENGTH = 0.1
 local LOW_SUN_BOOST = 1.4
 
 local HEIGHTS = { 5600, 5900, 6300, 6200, 6800, 7100, 7500, 7900, 8200, 8500, 9200, 9800 }
@@ -228,7 +228,7 @@ local function getOutputValues()
 	return {
 		colours = weatherColour,
 		angle = math.atan2(wind.y, wind.x) % (2 * math.pi),
-		speed = math.max(WtC.currentWeather.cloudsSpeed * 5 * config.speedCoefficient, MIN_SPEED),
+		speed = math.max(WtC.currentWeather.cloudsSpeed * 4 * config.speedCoefficient, MIN_SPEED),
 	}
 end
 
